@@ -58,6 +58,8 @@ static int saved_current;
 static bool light_theme;
 #define STORE_SOUND (STORE_BASE + 101)
 static bool sound_enabled;
+static bool steam_enabled;
+#define STORE_STEAM (STORE_BASE + 103)
 
 #define STORE_SESSION (STORE_BASE + 102)
 
@@ -351,10 +353,13 @@ static void steam_start(void)
 {
   steam_stop();
   steam_phase = 0;
-  steam_running = true;
   if(cup_layer) {
     layer_mark_dirty(cup_layer);
   }
+  if(!steam_enabled) {
+    return;
+  }
+  steam_running = true;
   steam_timer = app_timer_register(125, steam_timer_callback, NULL);
 }
 
@@ -1223,6 +1228,22 @@ static void message_received(DictionaryIterator *iter, void *context)
     return;
   }
   if(strcmp(tp->value->cstring, "s") == 0) {
+    Tuple *steam = dict_find(iter, 10);
+    if(steam) {
+      steam_enabled = steam->value->int32 != 0;
+      persist_write_int(STORE_STEAM, steam_enabled ? 1 : 0);
+      if(!steam_enabled) {
+        steam_stop();
+        steam_phase = 0;
+        if(cup_layer) {
+          layer_mark_dirty(cup_layer);
+        }
+      } else if(timer_window
+          && window_stack_get_top_window() == timer_window) {
+        steam_start();
+      }
+    }
+
     Tuple *sound = dict_find(iter, 9);
     if(sound) {
       sound_enabled = sound->value->int32 != 0;
@@ -1340,6 +1361,8 @@ static void message_dropped(AppMessageResult reason, void *context)
 }
 
 static void init(void) {
+  steam_enabled = !persist_exists(STORE_STEAM)
+    || persist_read_int(STORE_STEAM) != 0;
   sound_enabled = persist_exists(STORE_SOUND)
     && persist_read_int(STORE_SOUND) != 0;
   light_theme = persist_exists(STORE_THEME)

@@ -74,7 +74,8 @@ function updateMenu(config) {
 
   msg_queue.push({
     0: 's',
-    9: localStorage.getItem('soundEnabled') === '1' ? 1 : 0
+    9: localStorage.getItem('soundEnabled') === '1' ? 1 : 0,
+    10: localStorage.getItem('steamEnabled') === '0' ? 0 : 1
   });
 
   msg_queue.push({
@@ -132,6 +133,13 @@ Pebble.addEventListener('webviewclosed', function(e) {
     var soundOn = soundValue === true || soundValue === 1 ||
       soundValue === '1' || soundValue === 'true';
     localStorage.setItem('soundEnabled', soundOn ? '1' : '0');
+  }
+
+  var steamValue = val(settings, 'steamEnabled');
+  if (steamValue !== undefined) {
+    var steamOn = steamValue === true || steamValue === 1 ||
+      steamValue === '1' || steamValue === 'true';
+    localStorage.setItem('steamEnabled', steamOn ? '1' : '0');
   }
 
   var themeValue = val(settings, 'themeLight');

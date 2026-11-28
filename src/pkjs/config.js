@@ -30,6 +30,13 @@ var config = [
         label: t.light,
         description: t.themeHelp,
         defaultValue: false
+      },
+      {
+        type: 'toggle',
+        messageKey: 'steamEnabled',
+        label: t.steam,
+        description: t.steamHelp,
+        defaultValue: localStorage.getItem('steamEnabled') !== '0'
       }
     ]
   },
