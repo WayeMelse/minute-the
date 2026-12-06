@@ -1,0 +1,6 @@
+Minute Thé 1.1.0
+
+- End-of-brew alert even when the app is closed: if you leave the app during a brew, your watch reopens it when the tea is ready, shows the finished cup and vibrates (with sound if enabled).
+- Stopping a brew cancels the alert, and adjusting the time with Up/Down moves it.
+
+Note: the intermediate alert (minimum brewing time) still requires the app to be open.
