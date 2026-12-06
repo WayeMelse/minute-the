@@ -84,6 +84,46 @@ typedef struct __attribute__((__packed__)) brew_session {
   int16_t duration_offset_s;
 } brew_session;
 
+/* Wakeups can't be scheduled closer than this to now (seconds). */
+#define WAKEUP_MIN_DELAY_S 30
+/* How many one-minute shifts to try if another app already uses that minute. */
+#define WAKEUP_MAX_TRIES 3
+
+/* True when the watch relaunched the app at the end of a brew. */
+static bool launched_by_wakeup;
+
+/* Ask the watch to relaunch the app at the end of the current brew,
+   so the user is alerted even if the app was closed meanwhile. */
+static void schedule_brew_end_wakeup(void)
+{
+  /* The app only ever uses one wakeup: drop the previous one first. */
+  wakeup_cancel_all();
+
+  int total_s = entries[selected_entry].quarts_high * 15 + duration_offset_s;
+  if(total_s <= 0) {
+    total_s = 15;
+  }
+  time_t end_s = start_s + total_s;
+
+  /* Too close (or already over): the open app alerts by itself. */
+  if(end_s - time(NULL) < WAKEUP_MIN_DELAY_S) {
+    return;
+  }
+
+  for(int i = 0; i < WAKEUP_MAX_TRIES; ++i) {
+    WakeupId id = wakeup_schedule(end_s + i * 60, 0, true);
+    if(id >= 0) {
+      return;
+    }
+    if(id != E_RANGE) {
+      /* E_RANGE = minute already taken; other errors won't improve. */
+      APP_LOG(APP_LOG_LEVEL_WARNING, "Wakeup not scheduled: %d", (int)id);
+      return;
+    }
+  }
+  APP_LOG(APP_LOG_LEVEL_WARNING, "Wakeup not scheduled: no free minute");
+}
+
 static void save_session(void)
 {
   brew_session session = {
@@ -93,6 +133,9 @@ static void save_session(void)
     .duration_offset_s = (int16_t)duration_offset_s
   };
   persist_write_data(STORE_SESSION, &session, sizeof(session));
+
+  /* Every change of start or duration moves the end-of-brew wakeup. */
+  schedule_brew_end_wakeup();
 }
 
 static bool load_session(void)
@@ -131,6 +174,7 @@ static bool restore_saved_session(void)
       || session.start_s <= 0 || session.start_s > time(NULL)) {
     APP_LOG(APP_LOG_LEVEL_WARNING, "Invalid saved brewing session");
     persist_delete(STORE_SESSION);
+    wakeup_cancel_all();
     return false;
   }
 
@@ -152,6 +196,7 @@ static bool restore_saved_session(void)
     APP_LOG(APP_LOG_LEVEL_INFO, "Stale brewing session discarded");
     saved_current = session.tea_index;
     persist_delete(STORE_SESSION);
+    wakeup_cancel_all();
     return false;
   }
 
@@ -164,6 +209,8 @@ static bool restore_saved_session(void)
 static void clear_session(void)
 {
   persist_delete(STORE_SESSION);
+  /* Brew stopped by the user: no alert should come later. */
+  wakeup_cancel_all();
 }
 
 static GColor theme_background(void) {
@@ -1170,6 +1217,12 @@ static void timer_window_appear(Window *window) {
 
     /* Ne rejoue pas une alerte deja passee pendant l'interruption. */
     prev_s = restored_elapsed_s;
+
+    /* Relaunched by the end-of-brew wakeup: play the final alert now. */
+    if(launched_by_wakeup) {
+      launched_by_wakeup = false;
+      prev_s = -1;
+    }
   }
 
   update_duration_label();
@@ -1383,6 +1436,9 @@ static void message_dropped(AppMessageResult reason, void *context)
 }
 
 static void init(void) {
+  /* Why was the app started: by the user, or by our wakeup? */
+  launched_by_wakeup = launch_reason() == APP_LAUNCH_WAKEUP;
+
   steam_enabled = !persist_exists(STORE_STEAM)
     || persist_read_int(STORE_STEAM) != 0;
   sound_enabled = persist_exists(STORE_SOUND)
@@ -1469,11 +1525,16 @@ static void init(void) {
   /* Reouvre directement l'infusion sans passer par la selection du menu. */
   if(restore_saved_session()) {
     window_stack_push(timer_window, false);
-  } else if(saved_current >= 0 && saved_current < num_entries) {
-    /* Highlight the last tea used, ready for a new brew. */
-    menu_layer_set_selected_index(menu_layer,
-      (MenuIndex){.row = saved_current, .section = 0},
-      MenuRowAlignCenter, false);
+  } else {
+    /* Nothing to reopen: forget the wakeup, a new brew starts normally. */
+    launched_by_wakeup = false;
+
+    if(saved_current >= 0 && saved_current < num_entries) {
+      /* Highlight the last tea used, ready for a new brew. */
+      menu_layer_set_selected_index(menu_layer,
+        (MenuIndex){.row = saved_current, .section = 0},
+        MenuRowAlignCenter, false);
+    }
   }
 }
 
