@@ -1,0 +1,5 @@
+Minute Thé 1.0.6
+
+- A brew that ended more than 30 minutes ago is no longer reopened at launch: the app now opens the tea list, with your last tea highlighted.
+
+Tip: to start a new brew, press Back on the brewing screen, then Back again to return to the tea list.
