@@ -53,6 +53,17 @@ static int saved_current;
 
 #define PROGRESS_MARGIN 3
 #define MAX_ENTRIES 15
+
+/* Declared early: the session functions below need the tea durations. */
+typedef struct tea_entry {
+  uint8_t quarts_low;
+  uint8_t quarts_high;
+  char name[20];
+  char content[30];
+} __attribute__((__packed__)) tea_entry;
+
+tea_entry entries[MAX_ENTRIES];
+
 #define STORE_THEME (STORE_BASE + 100)
 
 static bool light_theme;
@@ -62,6 +73,9 @@ static bool steam_enabled;
 #define STORE_STEAM (STORE_BASE + 103)
 
 #define STORE_SESSION (STORE_BASE + 102)
+
+/* A finished brew older than this is not reopened at launch (seconds). */
+#define STALE_SESSION_S (30 * 60)
 
 typedef struct __attribute__((__packed__)) brew_session {
   uint8_t version;
@@ -120,13 +134,30 @@ static bool restore_saved_session(void)
     return false;
   }
 
+  int offset_s = 0;
+  if(session.version == 2 && size == (int)sizeof(session)) {
+    offset_s = session.duration_offset_s;
+  }
+
+  /* End of brewing = start + tea duration + manual adjustment.
+     No extra timestamp needed: it is computed from saved data. */
+  int total_s = entries[session.tea_index].quarts_high * 15 + offset_s;
+  if(total_s <= 0) {
+    total_s = 15;
+  }
+  time_t end_s = session.start_s + total_s;
+
+  /* A brew that ended long ago is useless: show the tea list instead. */
+  if(time(NULL) - end_s > STALE_SESSION_S) {
+    APP_LOG(APP_LOG_LEVEL_INFO, "Stale brewing session discarded");
+    saved_current = session.tea_index;
+    persist_delete(STORE_SESSION);
+    return false;
+  }
+
   selected_entry = session.tea_index;
   start_s = session.start_s;
-  if(session.version == 2 && size == (int)sizeof(session)) {
-    duration_offset_s = session.duration_offset_s;
-  } else {
-    duration_offset_s = 0;
-  }
+  duration_offset_s = offset_s;
   return true;
 }
 
@@ -142,15 +173,6 @@ static GColor theme_background(void) {
 static GColor theme_foreground(void) {
   return light_theme ? GColorBlack : GColorWhite;
 }
-
-typedef struct tea_entry {
-  uint8_t quarts_low;
-  uint8_t quarts_high;
-  char name[20];
-  char content[30];
-} __attribute__((__packed__)) tea_entry;
-
-tea_entry entries[MAX_ENTRIES];
 
 #define STORE_COLOR_BASE (STORE_BASE + 200)
 static uint8_t tea_colors[MAX_ENTRIES];
@@ -1447,6 +1469,11 @@ static void init(void) {
   /* Reouvre directement l'infusion sans passer par la selection du menu. */
   if(restore_saved_session()) {
     window_stack_push(timer_window, false);
+  } else if(saved_current >= 0 && saved_current < num_entries) {
+    /* Highlight the last tea used, ready for a new brew. */
+    menu_layer_set_selected_index(menu_layer,
+      (MenuIndex){.row = saved_current, .section = 0},
+      MenuRowAlignCenter, false);
   }
 }
 
