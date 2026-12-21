@@ -716,6 +716,9 @@ static void tick_handler(struct tm *tick_time, TimeUnits units_changed)
   if(elapsed_s >= total_s) {
     if(prev_s < total_s) {
       layer_mark_dirty(cup_layer);
+      if(confirm_cup_layer) {
+        layer_mark_dirty(confirm_cup_layer);
+      }
       static const uint32_t segments[] = {200, 150, 200};
       VibePattern pattern = {
         .durations = segments,
@@ -761,7 +764,7 @@ static void window_unload(Window *window) {
 static void confirm_continue(void)
 {
   confirm_exit_app = false;
-  confirm_open = false;
+  /* confirm_open is reset when the brewing screen reappears. */
   window_stack_pop(true);
 }
 
@@ -885,8 +888,40 @@ static void confirm_cup_paint_callback(Layer *layer, GContext *ctx)
   graphics_context_set_stroke_width(ctx, 1);
 }
 
+/* Texts of the stop screen, in the language of the watch.
+   Keep them short: about 13 characters fit on one line. */
+typedef struct confirm_text {
+  char lang[3];
+  const char *stop;
+  const char *resume;
+} confirm_text;
+
+static const confirm_text *confirm_get_text(void)
+{
+  static const confirm_text texts[] = {
+    {"en", "Stop brewing?", "Continue?"},
+    {"fr", "Arrêter ?", "Continuer ?"},
+    {"de", "Beenden?", "Weiter?"},
+    {"es", "¿Detener?", "¿Continuar?"},
+    {"it", "Fermare?", "Continuare?"},
+    {"pt", "Parar?", "Continuar?"}
+  };
+
+  const char *locale = i18n_get_system_locale();
+  if(locale) {
+    for(size_t i = 0; i < ARRAY_LENGTH(texts); ++i) {
+      if(strncmp(locale, texts[i].lang, 2) == 0) {
+        return &texts[i];
+      }
+    }
+  }
+  /* Any other language: English. */
+  return &texts[0];
+}
+
 static void confirm_window_load(Window *window)
 {
+  const confirm_text *text = confirm_get_text();
   window_set_background_color(window, theme_background());
   Layer *root = window_get_root_layer(window);
   GRect bounds = layer_get_bounds(root);
@@ -908,7 +943,7 @@ static void confirm_window_load(Window *window)
   text_layer_set_text_alignment(confirm_stop_layer, GTextAlignmentLeft);
   text_layer_set_background_color(confirm_stop_layer, GColorClear);
   text_layer_set_text_color(confirm_stop_layer, theme_foreground());
-  text_layer_set_text(confirm_stop_layer, "Stop brewing?");
+  text_layer_set_text(confirm_stop_layer, text->stop);
   layer_add_child(root, text_layer_get_layer(confirm_stop_layer));
 
   confirm_continue_layer = text_layer_create(
@@ -918,7 +953,7 @@ static void confirm_window_load(Window *window)
   text_layer_set_text_alignment(confirm_continue_layer, GTextAlignmentRight);
   text_layer_set_background_color(confirm_continue_layer, GColorClear);
   text_layer_set_text_color(confirm_continue_layer, theme_foreground());
-  text_layer_set_text(confirm_continue_layer, "Continue?");
+  text_layer_set_text(confirm_continue_layer, text->resume);
   layer_add_child(root, text_layer_get_layer(confirm_continue_layer));
 
   confirm_bar_layer = layer_create(bounds);
@@ -1196,6 +1231,9 @@ static void timer_window_appear(Window *window) {
   text_layer_set_text(name_layer, entry->name);
   update_tea_colors();
 
+  bool back_from_confirm = confirm_open;
+  confirm_open = false;
+
   if(!load_session()) {
     start_s = time(NULL);
     duration_offset_s = 0;
@@ -1215,8 +1253,12 @@ static void timer_window_appear(Window *window) {
       restored_elapsed_s = restored_total_s;
     }
 
-    /* Ne rejoue pas une alerte deja passee pendant l'interruption. */
-    prev_s = restored_elapsed_s;
+    /* Ne rejoue pas une alerte deja passee pendant l'interruption.
+       The stop screen is not an interruption: the brew was followed all
+       along, so prev_s is right and no alert can slip through. */
+    if(!back_from_confirm) {
+      prev_s = restored_elapsed_s;
+    }
 
     /* Relaunched by the end-of-brew wakeup: play the final alert now. */
     if(launched_by_wakeup) {
@@ -1240,7 +1282,12 @@ static void timer_window_disappear(Window *window) {
     toast_timer = NULL;
   }
   toast_visible = false;
-  tick_timer_service_unsubscribe();
+
+  /* Keep following the brew under the stop screen, so alerts still fire.
+     If the brew is stopped, timer_window_unload ends the ticks. */
+  if(!confirm_open) {
+    tick_timer_service_unsubscribe();
+  }
 
   /* Une disparition de fenetre ne signifie pas un arret volontaire. */
 }
