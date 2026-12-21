@@ -23,7 +23,8 @@ The liquid level stays fixed; only its color changes. Depending on the selected
 alert times, some color stages may be skipped.
 
 Sound alerts respect the watch's mute setting.
-Keep the app open during brewing to receive alerts.
+The end-of-brew alert works even if you leave the app: the watch reopens it when
+the tea is ready. The first alert still requires the app to be open.
 
 ## Languages
 

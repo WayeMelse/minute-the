@@ -1,0 +1,6 @@
+Minute Thé 1.1.1
+
+- Fixed missed alerts: the watch now vibrates (with sound if enabled) even if the "Stop brewing?" screen is open when an alert is due.
+- The "Stop brewing?" screen now follows your watch language: English, French, German, Spanish, Italian or Portuguese.
+
+Note: the first alert (minimum brewing time) still requires the app to be open.
