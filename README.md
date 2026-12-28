@@ -7,11 +7,17 @@ Based on [TeaTime by Steve Atkins](https://github.com/wttw/pebble-teatime).
 ## Features
 
 - Seven built-in tea profiles that can be enabled individually.
-- Customizable tea names, preparation notes, banner colors and brewing times.
+- Customizable tea names, preparation notes, banner colors, recommended
+  temperatures and brewing times.
+- Temperatures in Celsius or Fahrenheit.
 - First alert and brewing end time adjustable from 30 seconds to 15 minutes,
   in 30-second increments.
 - Clock visible throughout the brewing session.
-- Progress bar and a glass cup illustration with animated steam.
+- Progress bar with the time left above it, and the temperature and total
+  time below it.
+- "Ready" shown at the end, with how long the tea has been waiting.
+- Glass cup illustration with animated steam, which stops 30 seconds after
+  the end to save battery.
 - Liquid color changes based on brewing progress and the selected color family.
 - One vibration at the first alert and two at the end.
 - Optional sound alerts: one beep at the first alert and two at the end.

@@ -1,0 +1,11 @@
+Minute Thé 1.2.0
+
+- Recommended temperature: each tea has its own temperature setting (a single value or a range, 60-100 °C), shown on the timer and in the tea list. Temperatures written in your preparation notes are moved there automatically.
+- New option to display temperatures in Fahrenheit.
+- Clearer timer: time left above the bar, temperature and total time below it ("85-97 °C • 5 min").
+- When the tea is ready, the timer shows "Ready", then how long it has been waiting.
+- The first alert mark on the bar is thicker and stays visible once passed.
+- Each tea's color is shown in the tea list.
+- Better battery life: the screen is redrawn only when something changes, the steam stops 30 seconds after the end, and the app closes 30 minutes after the end.
+
+Note: the first alert (minimum brewing time) still requires the app to be open.
