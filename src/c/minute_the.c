@@ -22,10 +22,12 @@ static TextLayer *clock_layer;
 static Layer *clock_top_layer;
 #endif
 static TextLayer *duration_layer;
-static TextLayer *zero_layer;
 static TextLayer *temperature_layer;
-static char temperature_buf[16];
-static char clock_buf[12];
+static char temperature_buf[40];
+static char remaining_buf[16];
+static char ready_buf[32];
+static bool showing_ready;
+static char clock_buf[16];
 static char duration_buf[16];
 static time_t start_s;
 static int prev_s;
@@ -256,23 +258,109 @@ static void format_temperature(int idx, char *buf, size_t size)
   }
 }
 
+/* The line under the bar: Gothic 24, or 18 when the text is too wide. */
+static void set_bottom_line(const char *text)
+{
+  if(!temperature_layer) {
+    return;
+  }
+  GRect frame = layer_get_frame(text_layer_get_layer(temperature_layer));
+  GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
+  GSize size = graphics_text_layout_get_content_size(text, font,
+    GRect(0, 0, 400, frame.size.h), GTextOverflowModeWordWrap,
+    GTextAlignmentCenter);
+  if(size.w > frame.size.w) {
+    font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
+  }
+  text_layer_set_font(temperature_layer, font);
+  text_layer_set_text(temperature_layer, text);
+}
+
+/* Under the bar while brewing: "97 °C • 7 min", or "7 min" alone. */
 static void update_temperature_text(void)
 {
-  if(temperature_layer) {
-    format_temperature(selected_entry, temperature_buf, sizeof(temperature_buf));
-    text_layer_set_text(temperature_layer, temperature_buf);
+  if(temperature_layer && !showing_ready) {
+    char temp[16];
+    format_temperature(selected_entry, temp, sizeof(temp));
+    if(temp[0]) {
+      snprintf(temperature_buf, sizeof(temperature_buf), "%s \xe2\x80\xa2 %s",
+               temp, duration_buf);
+    } else {
+      snprintf(temperature_buf, sizeof(temperature_buf), "%s", duration_buf);
+    }
+    set_bottom_line(temperature_buf);
   }
 }
 
-static GColor tea_accent(void)
+typedef struct ready_text {
+  const char *lang;
+  const char *now;
+  const char *since; /* %d: minutes since the tea was ready */
+} ready_text;
+
+static const ready_text *ready_get_text(void)
 {
-  switch(tea_colors[selected_entry]) {
+  static const ready_text texts[] = {
+    {"en", "Ready", "Ready %d min ago"},
+    {"fr", "Prêt", "Prêt depuis %d min"},
+    {"de", "Fertig", "Fertig seit %d Min."},
+    {"es", "Listo", "Listo hace %d min"},
+    {"it", "Pronto", "Pronto da %d min"},
+    {"pt", "Pronto", "Pronto há %d min"}
+  };
+
+  const char *locale = i18n_get_system_locale();
+  if(locale) {
+    for(size_t i = 0; i < ARRAY_LENGTH(texts); ++i) {
+      if(strncmp(locale, texts[i].lang, 2) == 0) {
+        return &texts[i];
+      }
+    }
+  }
+  return &texts[0];
+}
+
+/* Under the bar: the temperature while brewing, then "Ready" and how long
+   the tea has been waiting. */
+static void update_bottom_line(int over_s)
+{
+  if(over_s < 0) {
+    if(showing_ready) {
+      showing_ready = false;
+      update_temperature_text();
+    }
+    return;
+  }
+  const ready_text *text = ready_get_text();
+  char line[sizeof(ready_buf)];
+  if(over_s < 60) {
+    snprintf(line, sizeof(line), "%s", text->now);
+  } else {
+    snprintf(line, sizeof(line), text->since, over_s / 60);
+  }
+  /* Redraw only when the text changes: once a minute. */
+  if(showing_ready && strcmp(line, ready_buf) == 0) {
+    return;
+  }
+  strcpy(ready_buf, line);
+  showing_ready = true;
+  set_bottom_line(ready_buf);
+}
+
+static GColor tea_accent_of(int idx)
+{
+  switch(tea_colors[idx]) {
     case 0: return GColorWhite;
     case 2: return GColorBlack;
     case 3: return GColorOrange;
     case 4: return GColorYellow;
     default: return GColorBrightGreen;
   }
+}
+
+static GColor tea_accent(void)
+{
+  return tea_accent_of(selected_entry);
 }
 
 static GColor tea_clock_foreground(void)
@@ -338,19 +426,35 @@ static void menu_draw_row_callback(GContext *ctx, const Layer *cell_layer,
   const int text_margin = 40;
   const GTextAlignment text_alignment = GTextAlignmentCenter;
 #else
-  const int text_margin = 8;
+  const int text_margin = 16;
   const GTextAlignment text_alignment = GTextAlignmentLeft;
 #endif
+  GColor ink = selected ? theme_background() : theme_foreground();
+  GFont name_font = fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD);
+  GRect name_rect = GRect(text_margin, 0, bounds.size.w - 2 * text_margin, 35);
 
   graphics_context_set_fill_color(ctx,
     selected ? theme_foreground() : theme_background());
   graphics_fill_rect(ctx, bounds, 0, GCornerNone);
-  graphics_context_set_text_color(ctx,
-    selected ? theme_background() : theme_foreground());
+  graphics_context_set_text_color(ctx, ink);
 
-  graphics_draw_text(ctx, t->name,
-    fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD),
-    GRect(text_margin, 0, bounds.size.w - 2 * text_margin, 35),
+  /* The tea's banner color, outlined so white and black stay visible. */
+  graphics_context_set_fill_color(ctx, tea_accent_of(cell_index->row));
+  graphics_context_set_stroke_color(ctx, ink);
+  graphics_context_set_stroke_width(ctx, 1);
+#ifdef PBL_ROUND
+  GSize name_size = graphics_text_layout_get_content_size(t->name, name_font,
+    name_rect, GTextOverflowModeTrailingEllipsis, text_alignment);
+  GPoint dot = GPoint((bounds.size.w - name_size.w) / 2 - 10, 20);
+  graphics_fill_circle(ctx, dot, 5);
+  graphics_draw_circle(ctx, dot, 5);
+#else
+  GRect band = GRect(4, 8, 6, bounds.size.h - 16);
+  graphics_fill_rect(ctx, band, 2, GCornersAll);
+  graphics_draw_round_rect(ctx, band, 2);
+#endif
+
+  graphics_draw_text(ctx, t->name, name_font, name_rect,
     GTextOverflowModeTrailingEllipsis, text_alignment, NULL);
 
   /* Preparation, then the temperature: "1 tsp, 85 °C". */
@@ -406,8 +510,17 @@ static void progress_paint_callback(Layer *layer, GContext *ctx)
   graphics_context_set_stroke_width(ctx, 1);
   for(int i = 1; i < mark_high; ++i) {
     int x = PROGRESS_MARGIN + (bar_total * i) / mark_high;
-    if(x >= PROGRESS_MARGIN + bar_width) {
-      int inset = (i == mark_low) ? 4 : ((i % 4) ? 10 : 7);
+    bool passed = x < PROGRESS_MARGIN + bar_width;
+    if(i == mark_low) {
+      /* The first alert: a thick mark, inverted once the bar passes it. */
+      graphics_context_set_stroke_color(ctx,
+        passed ? theme_background() : theme_foreground());
+      graphics_context_set_stroke_width(ctx, 3);
+      graphics_draw_line(ctx, GPoint(x, 4), GPoint(x, bounds.size.h - 5));
+      graphics_context_set_stroke_color(ctx, theme_foreground());
+      graphics_context_set_stroke_width(ctx, 1);
+    } else if(!passed) {
+      int inset = (i % 4) ? 10 : 7;
       graphics_draw_line(ctx,
         GPoint(x, inset),
         GPoint(x, bounds.size.h - inset - 1));
@@ -736,13 +849,22 @@ static void play_alert_sound(bool final_alert) {
 #endif
 }
 
+/* To save battery, the screen is redrawn only when something visible
+   changes: the clock each minute, the bar when it grows by a pixel, the
+   time left each half minute (each second in the last one). A NULL tick_time
+   (a button press, the window opening) redraws everything. */
 static void tick_handler(struct tm *tick_time, TimeUnits units_changed)
 {
+  bool force = tick_time == NULL;
   time_t now = time(NULL);
   struct tm *local = localtime(&now);
-  strftime(clock_buf, sizeof(clock_buf),
+  char text[16];
+  strftime(text, sizeof(text),
            clock_is_24h_style() ? "%H:%M" : "%I:%M", local);
-  text_layer_set_text(clock_layer, clock_buf);
+  if(force || strcmp(text, clock_buf) != 0) {
+    strcpy(clock_buf, text);
+    text_layer_set_text(clock_layer, clock_buf);
+  }
 
   int base_high = entries[selected_entry].quarts_high * 15;
   int total_s = base_high + duration_offset_s;
@@ -756,11 +878,47 @@ static void tick_handler(struct tm *tick_time, TimeUnits units_changed)
   if(elapsed_s < 0) {
     elapsed_s = 0;
   }
+  int over_s = elapsed_s - total_s;
+  update_bottom_line(over_s);
+
+  /* The steam keeps moving 30 s after the end, then stays still. */
+  if(over_s >= 30 && steam_running) {
+    steam_stop();
+    layer_mark_dirty(cup_layer);
+  }
+
+  /* Nobody came back: close, as a relaunch would not reopen it either. */
+  if(over_s >= STALE_SESSION_S) {
+    window_stack_pop_all(false);
+    return;
+  }
+
   if(elapsed_s > total_s) {
     elapsed_s = total_s;
   }
 
-  bar_width = (bar_total * elapsed_s) / total_s;
+  int new_width = (bar_total * elapsed_s) / total_s;
+  bool bar_moved = new_width != bar_width;
+  bar_width = new_width;
+
+  /* Time left, above the bar on the right: by half minutes, then in
+     seconds during the last minute. */
+  int remaining_s = total_s - elapsed_s;
+  if(remaining_s > 60) {
+    /* Rounded up to the half minute, written like the total duration. */
+    int rounded_s = ((remaining_s + 29) / 30) * 30;
+    if(rounded_s % 60 == 0) {
+      snprintf(text, sizeof(text), "%d min", rounded_s / 60);
+    } else {
+      snprintf(text, sizeof(text), "%d:30", rounded_s / 60);
+    }
+  } else {
+    snprintf(text, sizeof(text), "%d:%02d", remaining_s / 60, remaining_s % 60);
+  }
+  if(duration_layer && (force || strcmp(text, remaining_buf) != 0)) {
+    strcpy(remaining_buf, text);
+    text_layer_set_text(duration_layer, remaining_buf);
+  }
 
   /* Une seule vibration de fin ; l'horloge continue ensuite. */
   if(elapsed_s >= total_s) {
@@ -783,7 +941,9 @@ static void tick_handler(struct tm *tick_time, TimeUnits units_changed)
   }
 
   prev_s = elapsed_s;
-  layer_mark_dirty(progress_layer);
+  if(force || bar_moved) {
+    layer_mark_dirty(progress_layer);
+  }
 }
 
 static void window_load(Window *window) {
@@ -1039,9 +1199,8 @@ static void update_duration_label(void)
     snprintf(duration_buf, sizeof(duration_buf),
              "%d:%02d", total_s / 60, total_s % 60);
   }
-  if(duration_layer) {
-    text_layer_set_text(duration_layer, duration_buf);
-  }
+  /* Shown under the bar, after the temperature. */
+  update_temperature_text();
 }
 
 static void toast_timer_callback(void *context)
@@ -1278,14 +1437,6 @@ static void timer_window_load(Window *window) {
   text_layer_set_text_color(duration_layer, theme_foreground());
   layer_add_child(root, text_layer_get_layer(duration_layer));
 
-  zero_layer = text_layer_create(GRect(label_margin, label_y, 40, 32));
-  text_layer_set_font(zero_layer,
-                     fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD));
-  text_layer_set_text_alignment(zero_layer, GTextAlignmentLeft);
-  text_layer_set_background_color(zero_layer, GColorClear);
-  text_layer_set_text_color(zero_layer, theme_foreground());
-  text_layer_set_text(zero_layer, "0");
-  layer_add_child(root, text_layer_get_layer(zero_layer));
 
   temperature_layer = text_layer_create(GRect(temperature_margin, temperature_y,
     w - 2 * temperature_margin, 32));
@@ -1342,9 +1493,10 @@ static void timer_window_appear(Window *window) {
   update_duration_label();
   bar_width = 0;
 
+  /* Steam first: the tick stops it if the tea has been ready a while. */
+  steam_start();
   tick_handler(NULL, SECOND_UNIT);
   tick_timer_service_subscribe(SECOND_UNIT, tick_handler);
-  steam_start();
 }
 
 static void timer_window_disappear(Window *window) {
@@ -1374,7 +1526,6 @@ static void timer_window_unload(Window *window) {
   clock_top_layer = NULL;
 #endif
   text_layer_destroy(duration_layer);
-  text_layer_destroy(zero_layer);
   text_layer_destroy(temperature_layer);
   if(toast_timer) {
     app_timer_cancel(toast_timer);
@@ -1389,8 +1540,8 @@ static void timer_window_unload(Window *window) {
   clock_layer = NULL;
   name_layer = NULL;
   duration_layer = NULL;
-  zero_layer = NULL;
   temperature_layer = NULL;
+  showing_ready = false;
   cup_layer = NULL;
   progress_layer = NULL;
 }
@@ -1409,7 +1560,6 @@ static void apply_theme(void)
     window_set_background_color(timer_window, theme_background());
     text_layer_set_text_color(name_layer, theme_foreground());
     text_layer_set_text_color(duration_layer, theme_foreground());
-    text_layer_set_text_color(zero_layer, theme_foreground());
     text_layer_set_text_color(temperature_layer, theme_foreground());
     layer_mark_dirty(separator_layer);
     layer_mark_dirty(cup_layer);
