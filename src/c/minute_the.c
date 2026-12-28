@@ -23,6 +23,8 @@ static Layer *clock_top_layer;
 #endif
 static TextLayer *duration_layer;
 static TextLayer *zero_layer;
+static TextLayer *temperature_layer;
+static char temperature_buf[16];
 static char clock_buf[12];
 static char duration_buf[16];
 static time_t start_s;
@@ -73,6 +75,8 @@ static bool steam_enabled;
 #define STORE_STEAM (STORE_BASE + 103)
 
 #define STORE_SESSION (STORE_BASE + 102)
+#define STORE_FAHRENHEIT (STORE_BASE + 104)
+static bool fahrenheit;
 
 /* A finished brew older than this is not reopened at launch (seconds). */
 #define STALE_SESSION_S (30 * 60)
@@ -224,6 +228,42 @@ static GColor theme_foreground(void) {
 #define STORE_COLOR_BASE (STORE_BASE + 200)
 static uint8_t tea_colors[MAX_ENTRIES];
 
+/* Recommended temperature in °C, one int per tea: low | high << 8.
+   A low of 0 means none; a high of 0 means a single value. */
+#define STORE_TEMP_BASE (STORE_BASE + 300)
+static uint8_t tea_temp_low[MAX_ENTRIES];
+static uint8_t tea_temp_high[MAX_ENTRIES];
+
+static int temperature_unit(int celsius)
+{
+  return fahrenheit ? (celsius * 18 + 5) / 10 + 32 : celsius;
+}
+
+/* "80-85 °C", "185 °F", or an empty text when the tea has none. */
+static void format_temperature(int idx, char *buf, size_t size)
+{
+  int low = tea_temp_low[idx];
+  int high = tea_temp_high[idx];
+  const char *unit = fahrenheit ? "\xc2\xb0""F" : "\xc2\xb0""C";
+
+  if(low == 0) {
+    buf[0] = '\0';
+  } else if(high == 0 || high == low) {
+    snprintf(buf, size, "%d %s", temperature_unit(low), unit);
+  } else {
+    snprintf(buf, size, "%d-%d %s",
+      temperature_unit(low), temperature_unit(high), unit);
+  }
+}
+
+static void update_temperature_text(void)
+{
+  if(temperature_layer) {
+    format_temperature(selected_entry, temperature_buf, sizeof(temperature_buf));
+    text_layer_set_text(temperature_layer, temperature_buf);
+  }
+}
+
 static GColor tea_accent(void)
 {
   switch(tea_colors[selected_entry]) {
@@ -313,7 +353,17 @@ static void menu_draw_row_callback(GContext *ctx, const Layer *cell_layer,
     GRect(text_margin, 0, bounds.size.w - 2 * text_margin, 35),
     GTextOverflowModeTrailingEllipsis, text_alignment, NULL);
 
-  graphics_draw_text(ctx, t->content,
+  /* Preparation, then the temperature: "1 tsp, 85 °C". */
+  char temp[16];
+  char line[sizeof(t->content) + sizeof(temp) + 2];
+  format_temperature(cell_index->row, temp, sizeof(temp));
+  if(temp[0] && t->content[0]) {
+    snprintf(line, sizeof(line), "%s, %s", t->content, temp);
+  } else {
+    snprintf(line, sizeof(line), "%s", temp[0] ? temp : t->content);
+  }
+
+  graphics_draw_text(ctx, line,
     fonts_get_system_font(FONT_KEY_GOTHIC_24),
     GRect(text_margin, 34, bounds.size.w - 2 * text_margin, 32),
     GTextOverflowModeTrailingEllipsis, text_alignment, NULL);
@@ -1171,7 +1221,8 @@ static void timer_window_load(Window *window) {
   layer_set_update_proc(separator_layer, separator_paint_callback);
   layer_add_child(root, separator_layer);
 
-  name_layer = text_layer_create(GRect(4, 59, w - 8, 37));
+  name_layer = text_layer_create(
+    GRect(4, PBL_IF_ROUND_ELSE(59, 55), w - 8, 37));
   text_layer_set_font(name_layer,
                      fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD));
   text_layer_set_text_alignment(name_layer, GTextAlignmentCenter);
@@ -1180,21 +1231,32 @@ static void timer_window_load(Window *window) {
   text_layer_set_text_color(name_layer, theme_foreground());
   layer_add_child(root, text_layer_get_layer(name_layer));
 
-  cup_layer = layer_create(GRect(0, 94, w, 68));
+  /* On Emery the cup sits a little higher so that long durations
+     ("16 min") clear the saucer. */
+#ifdef PBL_ROUND
+  const int cup_y = 94;
+#else
+  const int cup_y = 88;
+#endif
+  cup_layer = layer_create(GRect(0, cup_y, w, 68));
   layer_set_update_proc(cup_layer, cup_paint_callback);
   layer_add_child(root, cup_layer);
 
+  /* The times sit above the bar, beside the cup; the recommended
+     temperature sits below it, centered. */
 #ifdef PBL_ROUND
   const int progress_margin = 40;
   const int progress_y = h - 78;
-  const int label_margin = 64;
-  const int label_y = h - 53;
+  const int label_margin = 40;
+  const int temperature_margin = 50;
 #else
   const int progress_margin = 12;
-  const int progress_y = h - 60;
+  const int progress_y = h - 56;
   const int label_margin = 12;
-  const int label_y = h - 33;
+  const int temperature_margin = 4;
 #endif
+  const int label_y = progress_y - PBL_IF_ROUND_ELSE(29, 28);
+  const int temperature_y = progress_y + 27;
 
   bar_total = w - 2 * progress_margin - 2 * PROGRESS_MARGIN;
   progress_layer = layer_create(
@@ -1224,12 +1286,22 @@ static void timer_window_load(Window *window) {
   text_layer_set_text_color(zero_layer, theme_foreground());
   text_layer_set_text(zero_layer, "0");
   layer_add_child(root, text_layer_get_layer(zero_layer));
+
+  temperature_layer = text_layer_create(GRect(temperature_margin, temperature_y,
+    w - 2 * temperature_margin, 32));
+  text_layer_set_font(temperature_layer,
+                     fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD));
+  text_layer_set_text_alignment(temperature_layer, GTextAlignmentCenter);
+  text_layer_set_background_color(temperature_layer, GColorClear);
+  text_layer_set_text_color(temperature_layer, theme_foreground());
+  layer_add_child(root, text_layer_get_layer(temperature_layer));
 }
 
 static void timer_window_appear(Window *window) {
   tea_entry *entry = entries + selected_entry;
   text_layer_set_text(name_layer, entry->name);
   update_tea_colors();
+  update_temperature_text();
 
   bool back_from_confirm = confirm_open;
   confirm_open = false;
@@ -1303,6 +1375,7 @@ static void timer_window_unload(Window *window) {
 #endif
   text_layer_destroy(duration_layer);
   text_layer_destroy(zero_layer);
+  text_layer_destroy(temperature_layer);
   if(toast_timer) {
     app_timer_cancel(toast_timer);
     toast_timer = NULL;
@@ -1317,6 +1390,7 @@ static void timer_window_unload(Window *window) {
   name_layer = NULL;
   duration_layer = NULL;
   zero_layer = NULL;
+  temperature_layer = NULL;
   cup_layer = NULL;
   progress_layer = NULL;
 }
@@ -1336,6 +1410,7 @@ static void apply_theme(void)
     text_layer_set_text_color(name_layer, theme_foreground());
     text_layer_set_text_color(duration_layer, theme_foreground());
     text_layer_set_text_color(zero_layer, theme_foreground());
+    text_layer_set_text_color(temperature_layer, theme_foreground());
     layer_mark_dirty(separator_layer);
     layer_mark_dirty(cup_layer);
     layer_mark_dirty(progress_layer);
@@ -1385,6 +1460,15 @@ static void message_received(DictionaryIterator *iter, void *context)
       light_theme = theme->value->int32 != 0;
       persist_write_int(STORE_THEME, light_theme ? 1 : 0);
       apply_theme();
+    }
+    Tuple *unit = dict_find(iter, 13);
+    if(unit) {
+      fahrenheit = unit->value->int32 != 0;
+      persist_write_int(STORE_FAHRENHEIT, fahrenheit ? 1 : 0);
+      update_temperature_text();
+      if(menu_layer) {
+        layer_mark_dirty(menu_layer_get_layer(menu_layer));
+      }
     }
     return;
   }
@@ -1439,8 +1523,25 @@ static void message_received(DictionaryIterator *iter, void *context)
     }
     tea_colors[idx] = color_id;
     persist_write_int(STORE_COLOR_BASE + idx, color_id);
+
+    Tuple *temp_low = dict_find(iter, 11);
+    Tuple *temp_high = dict_find(iter, 12);
+    int low = temp_low ? temp_low->value->int32 : 0;
+    int high = temp_high ? temp_high->value->int32 : 0;
+    if(low < 1 || low > 100) {
+      low = 0;
+      high = 0;
+    }
+    if(high < low || high > 100) {
+      high = 0;
+    }
+    tea_temp_low[idx] = low;
+    tea_temp_high[idx] = high;
+    persist_write_int(STORE_TEMP_BASE + idx, low | (high << 8));
+
     if(idx == selected_entry) {
       update_tea_colors();
+      update_temperature_text();
     }
 
     if(idx >= num_entries || idx+1 == count) {
@@ -1492,6 +1593,8 @@ static void init(void) {
     && persist_read_int(STORE_SOUND) != 0;
   light_theme = persist_exists(STORE_THEME)
     && persist_read_int(STORE_THEME) != 0;
+  fahrenheit = persist_exists(STORE_FAHRENHEIT)
+    && persist_read_int(STORE_FAHRENHEIT) != 0;
   num_entries = 0;
   for(int i=0; i<MAX_ENTRIES; ++i) {
     strcpy(entries[i].name, "Default tea");
@@ -1502,6 +1605,10 @@ static void init(void) {
       ? persist_read_int(STORE_COLOR_BASE + i) : 1;
     tea_colors[i] = (stored_color >= 0 && stored_color <= 4)
       ? stored_color : 1;
+    int stored_temp = persist_exists(STORE_TEMP_BASE + i)
+      ? persist_read_int(STORE_TEMP_BASE + i) : 0;
+    tea_temp_low[i] = stored_temp & 0xff;
+    tea_temp_high[i] = (stored_temp >> 8) & 0xff;
   }
 
   app_message_register_inbox_received(message_received);

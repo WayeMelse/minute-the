@@ -67,7 +67,22 @@
       "tea6Color",
       "tea7Color",
       "soundEnabled",
-      "steamEnabled"
+      "steamEnabled",
+      "temperatureFahrenheit",
+      "tea1TempLow",
+      "tea1TempHigh",
+      "tea2TempLow",
+      "tea2TempHigh",
+      "tea3TempLow",
+      "tea3TempHigh",
+      "tea4TempLow",
+      "tea4TempHigh",
+      "tea5TempLow",
+      "tea5TempHigh",
+      "tea6TempLow",
+      "tea6TempHigh",
+      "tea7TempLow",
+      "tea7TempHigh"
     ],
     "resources": {
       "media": [

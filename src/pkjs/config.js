@@ -1,4 +1,5 @@
 var getDefaults = require('./defaults');
+var temperature = require('./temperature');
 var i18n = require('./i18n');
 
 module.exports = function() {
@@ -13,6 +14,17 @@ function minuteOptions(max) {
       options.push({
         label: minutes + ':' + (remainder === 0 ? '00' : '30'),
         value: String(seconds / 60)
+      });
+    }
+    return options;
+  }
+
+function temperatureOptions(emptyLabel) {
+    var options = [{ label: emptyLabel, value: '0' }];
+    for (var c = temperature.MIN_C; c <= temperature.MAX_C; c++) {
+      options.push({
+        label: c + ' °C · ' + temperature.toF(c) + ' °F',
+        value: String(c)
       });
     }
     return options;
@@ -37,6 +49,13 @@ var config = [
         label: t.steam,
         description: t.steamHelp,
         defaultValue: localStorage.getItem('steamEnabled') !== '0'
+      },
+      {
+        type: 'toggle',
+        messageKey: 'temperatureFahrenheit',
+        label: t.fahrenheit,
+        description: t.fahrenheitHelp,
+        defaultValue: localStorage.getItem('fahrenheit') === '1'
       }
     ]
   },
@@ -94,6 +113,20 @@ config.push({
         messageKey: 'tea' + n + 'Content',
         label: t.preparation,
         defaultValue: tea.content
+      },
+      {
+        type: 'select',
+        messageKey: 'tea' + n + 'TempLow',
+        label: t.temperature,
+        defaultValue: String(tea.tempLow),
+        options: temperatureOptions(t.tempNone)
+      },
+      {
+        type: 'select',
+        messageKey: 'tea' + n + 'TempHigh',
+        label: t.tempTo,
+        defaultValue: String(tea.tempHigh),
+        options: temperatureOptions(t.tempSame)
       },
       {
         type: 'select',
