@@ -1,0 +1,7 @@
+Minute Thé 1.3.0
+
+- Once the tea is ready, the Up button now gives 30 more seconds from now, however long the tea has been waiting. No more pressing it several times.
+- New "Brew again?" choice when the tea is ready (Select, then Down): the same tea starts again for its usual time, handy for teas brewed several times.
+- Clearer stop screens: each one says where it leads, "to the menu" (Back during brewing) or "to the watchface" (Select once the tea is ready).
+- Texts of the stop screens are now all the same size, aligned with their button arrows.
+- Fix: a T at the start of a line (as in "Terminer" or "to the menu") was not shown.

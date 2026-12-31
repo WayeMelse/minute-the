@@ -1005,9 +1005,23 @@ static void confirm_back_handler(ClickRecognizerRef recognizer, void *context)
   confirm_stop();
 }
 
+static void confirm_brew_again(void)
+{
+  /* Same tea, its usual duration, from now. */
+  start_s = time(NULL);
+  duration_offset_s = 0;
+  prev_s = -1;
+  save_session();
+  confirm_continue();
+}
+
 static void confirm_down_handler(ClickRecognizerRef recognizer, void *context)
 {
-  confirm_continue();
+  if(confirm_exit_app) {
+    confirm_brew_again();
+  } else {
+    confirm_continue();
+  }
 }
 
 static void confirm_click_provider(void *context)
@@ -1103,18 +1117,28 @@ static void confirm_cup_paint_callback(Layer *layer, GContext *ctx)
 typedef struct confirm_text {
   char lang[3];
   const char *stop;
+  const char *to_menu;
   const char *resume;
+  const char *finish;
+  const char *to_watchface;
+  const char *again;
 } confirm_text;
 
 static const confirm_text *confirm_get_text(void)
 {
   static const confirm_text texts[] = {
-    {"en", "Stop brewing?", "Continue?"},
-    {"fr", "Arrêter ?", "Continuer ?"},
-    {"de", "Beenden?", "Weiter?"},
-    {"es", "¿Detener?", "¿Continuar?"},
-    {"it", "Fermare?", "Continuare?"},
-    {"pt", "Parar?", "Continuar?"}
+    {"en", "Stop brewing?", "to the menu", "Continue?",
+     "Finish?", "to watchface", "Brew\nagain?"},
+    {"fr", "Arrêter ?", "vers le menu", "Continuer ?",
+     "Terminer ?", "vers le cadran", "Relancer\nl'infusion ?"},
+    {"de", "Beenden?", "zum Menü", "Weiter?",
+     "Fertig?", "zur Uhr", "Neu\naufgießen?"},
+    {"es", "¿Detener?", "al menú", "¿Continuar?",
+     "¿Terminar?", "a la esfera", "¿Otra\ninfusión?"},
+    {"it", "Fermare?", "al menu", "Continuare?",
+     "Finire?", "al quadrante", "Altra\ninfusione?"},
+    {"pt", "Parar?", "para o menu", "Continuar?",
+     "Terminar?", "ao mostrador", "Nova\ninfusão?"}
   };
 
   const char *locale = i18n_get_system_locale();
@@ -1127,6 +1151,23 @@ static const confirm_text *confirm_get_text(void)
   }
   /* Any other language: English. */
   return &texts[0];
+}
+
+/* Distance from a two-line text's top to the gap between its lines. */
+#define CONFIRM_TWO_LINES_UP 35
+
+static TextLayer *confirm_text_create(Layer *root, GRect frame,
+                                      GTextAlignment alignment,
+                                      const char *content)
+{
+  TextLayer *layer = text_layer_create(frame);
+  text_layer_set_font(layer, fonts_get_system_font(FONT_KEY_GOTHIC_28));
+  text_layer_set_text_alignment(layer, alignment);
+  text_layer_set_background_color(layer, GColorClear);
+  text_layer_set_text_color(layer, theme_foreground());
+  text_layer_set_text(layer, content);
+  layer_add_child(root, text_layer_get_layer(layer));
+  return layer;
 }
 
 static void confirm_window_load(Window *window)
@@ -1146,40 +1187,49 @@ static void confirm_window_load(Window *window)
   const int continue_y = bounds.size.h * 3 / 4 + 18;
 #endif
 
-  confirm_stop_layer = text_layer_create(
-    GRect(band_w + text_margin, stop_y - 20, center_w, 40));
-  text_layer_set_font(confirm_stop_layer,
-                      fonts_get_system_font(FONT_KEY_GOTHIC_28));
-  text_layer_set_text_alignment(confirm_stop_layer, GTextAlignmentLeft);
-  text_layer_set_background_color(confirm_stop_layer, GColorClear);
-  text_layer_set_text_color(confirm_stop_layer, theme_foreground());
-  text_layer_set_text(confirm_stop_layer, text->stop);
-  layer_add_child(root, text_layer_get_layer(confirm_stop_layer));
+  /* Same font everywhere. A two-line text puts the gap between its
+     lines in front of its arrow, a one-line text its middle. */
+  /* The leading spaces are not shown, but without them the watch drops
+     a T at the start of a left-aligned line ("Terminer", "to the menu"). */
+  static char stop_buf[48];
+  snprintf(stop_buf, sizeof(stop_buf), " %s\n %s",
+           confirm_exit_app ? text->finish : text->stop,
+           confirm_exit_app ? text->to_watchface : text->to_menu);
+  confirm_stop_layer = confirm_text_create(root,
+    GRect(band_w + text_margin, stop_y - CONFIRM_TWO_LINES_UP, center_w,
+          2 * CONFIRM_TWO_LINES_UP + 4),
+    GTextAlignmentLeft, stop_buf);
 
-  confirm_continue_layer = text_layer_create(
-    GRect(band_w + text_margin, continue_y - 20, center_w, 40));
-  text_layer_set_font(confirm_continue_layer,
-                      fonts_get_system_font(FONT_KEY_GOTHIC_28));
-  text_layer_set_text_alignment(confirm_continue_layer, GTextAlignmentRight);
-  text_layer_set_background_color(confirm_continue_layer, GColorClear);
-  text_layer_set_text_color(confirm_continue_layer, theme_foreground());
-  text_layer_set_text(confirm_continue_layer, text->resume);
-  layer_add_child(root, text_layer_get_layer(confirm_continue_layer));
+  if(confirm_exit_app) {
+    confirm_continue_layer = confirm_text_create(root,
+      GRect(band_w + text_margin, continue_y - CONFIRM_TWO_LINES_UP,
+            center_w, 2 * CONFIRM_TWO_LINES_UP + 4),
+      GTextAlignmentRight, text->again);
+  } else {
+    confirm_continue_layer = confirm_text_create(root,
+      GRect(band_w + text_margin, continue_y - 20, center_w, 40),
+      GTextAlignmentRight, text->resume);
+  }
 
   confirm_bar_layer = layer_create(bounds);
   layer_set_update_proc(confirm_bar_layer, confirm_bar_paint_callback);
   layer_add_child(root, confirm_bar_layer);
 
-  /* Meme tasse que sur l'ecran d'infusion, centree entre les textes. */
+#ifndef PBL_ROUND
+  /* Meme tasse que sur l'ecran d'infusion, centree entre les textes.
+     The round screen has no room for it between the two-line texts. */
   confirm_cup_layer = layer_create(
     GRect((bounds.size.w - 100) / 2, bounds.size.h / 2 - 34, 100, 74));
   layer_set_update_proc(confirm_cup_layer, confirm_cup_paint_callback);
   layer_add_child(root, confirm_cup_layer);
+#endif
 }
 
 static void confirm_window_unload(Window *window)
 {
-  layer_destroy(confirm_cup_layer);
+  if(confirm_cup_layer) {
+    layer_destroy(confirm_cup_layer);
+  }
   confirm_cup_layer = NULL;
   layer_destroy(confirm_bar_layer);
   text_layer_destroy(confirm_stop_layer);
@@ -1275,13 +1325,22 @@ static void timer_up_handler(ClickRecognizerRef recognizer, void *context)
   int base_total = entries[selected_entry].quarts_high * 15;
   int old_total = base_total + duration_offset_s;
 
-  duration_offset_s += 30;
+  time_t now = time(NULL);
+  int elapsed_s = (int)(now - start_s);
+  if(elapsed_s < 0) elapsed_s = 0;
+
+  if(elapsed_s >= old_total) {
+    /* Tea already ready: 30 s more from now, not from the old end. */
+    duration_offset_s = elapsed_s + 30 - base_total;
+    /* No alert for a point already passed. */
+    prev_s = elapsed_s;
+  } else {
+    duration_offset_s += 30;
+  }
   save_session();
 
   /* Si le timer etait termine, relancer la vapeur */
-  time_t now = time(NULL);
-  int elapsed_s = (int)(now - start_s);
-  if(prev_s >= old_total && elapsed_s < base_total + duration_offset_s) {
+  if(elapsed_s >= old_total) {
     steam_start();
   }
 
