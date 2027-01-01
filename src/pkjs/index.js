@@ -139,7 +139,8 @@ function updateMenu(config) {
   msg_queue.push({
     0: 't',
     8: localStorage.getItem('themeLight') === '1' ? 1 : 0,
-    13: localStorage.getItem('fahrenheit') === '1' ? 1 : 0
+    13: localStorage.getItem('fahrenheit') === '1' ? 1 : 0,
+    14: localStorage.getItem('timerRing') === '0' ? 0 : 1
   });
   var count = 0;
   var i;
@@ -214,6 +215,12 @@ Pebble.addEventListener('webviewclosed', function(e) {
     var isFahrenheit = fahrenheitValue === true || fahrenheitValue === 1 ||
       fahrenheitValue === '1' || fahrenheitValue === 'true';
     localStorage.setItem('fahrenheit', isFahrenheit ? '1' : '0');
+  }
+  var ringValue = val(settings, 'timerRing');
+  if (ringValue !== undefined) {
+    var ringOn = ringValue === true || ringValue === 1 ||
+      ringValue === '1' || ringValue === 'true';
+    localStorage.setItem('timerRing', ringOn ? '1' : '0');
   }
   var teas = [];
 

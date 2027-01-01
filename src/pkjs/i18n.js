@@ -1,5 +1,7 @@
 var catalog = {
   "fr": {
+    "ring": "Minuteur en anneau",
+    "ringHelp": "Activé : un anneau autour de l’écran. Désactivé : la barre horizontale.",
     "sound": "Alertes sonores",
     "soundHelp": "Un bip à la première alerte, deux en fin d’infusion.",
     "steam": "Animation de la fumée",
@@ -42,6 +44,8 @@ var catalog = {
     ]
   },
   "en": {
+    "ring": "Ring timer",
+    "ringHelp": "On: a ring around the screen. Off: the horizontal bar.",
     "sound": "Sound alerts",
     "soundHelp": "One beep at the first alert, two when brewing ends.",
     "steam": "Steam animation",
@@ -84,6 +88,8 @@ var catalog = {
     ]
   },
   "de": {
+    "ring": "Ring-Timer",
+    "ringHelp": "An: ein Ring um den Bildschirm. Aus: der waagerechte Balken.",
     "sound": "Akustische Hinweise",
     "soundHelp": "Ein Signal beim ersten Hinweis, zwei am Ende der Ziehzeit.",
     "steam": "Dampf-Animation",
@@ -126,6 +132,8 @@ var catalog = {
     ]
   },
   "es": {
+    "ring": "Temporizador en anillo",
+    "ringHelp": "Activado: un anillo alrededor de la pantalla. Desactivado: la barra horizontal.",
     "sound": "Alertas sonoras",
     "soundHelp": "Un pitido en la primera alerta y dos al terminar la infusión.",
     "steam": "Animación del vapor",
@@ -168,6 +176,8 @@ var catalog = {
     ]
   },
   "it": {
+    "ring": "Timer ad anello",
+    "ringHelp": "Attivato: un anello intorno allo schermo. Disattivato: la barra orizzontale.",
     "sound": "Avvisi sonori",
     "soundHelp": "Un segnale al primo avviso, due al termine dell’infusione.",
     "steam": "Animazione del vapore",
@@ -210,6 +220,8 @@ var catalog = {
     ]
   },
   "pt": {
+    "ring": "Temporizador em anel",
+    "ringHelp": "Ativado: um anel à volta do ecrã. Desativado: a barra horizontal.",
     "sound": "Alertas sonoros",
     "soundHelp": "Um sinal no primeiro aviso, dois no fim da infusão.",
     "steam": "Animação do vapor",

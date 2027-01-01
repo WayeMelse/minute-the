@@ -1,0 +1,6 @@
+Minute Thé 1.4.0
+
+- Round watches: a new ring timer around the edge of the screen, with a mark every 15 seconds, a longer one each minute, and a thick mark for the first alert. The marks stay visible as the ring fills.
+- Round watches: the clock is bigger and takes the tea's color (black on the white theme); the time left is shown large in the middle, then "Ready" once the tea is done.
+- The ring timer is on by default. The horizontal bar is still available: turn off "Ring timer" in the settings (shown for round watches only).
+- Rectangular watches are unchanged.

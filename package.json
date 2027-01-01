@@ -1,7 +1,7 @@
 {
   "name": "minute-the",
   "author": "WayeM",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "keywords": [
     "pebble-app"
   ],
@@ -82,7 +82,8 @@
       "tea6TempLow",
       "tea6TempHigh",
       "tea7TempLow",
-      "tea7TempHigh"
+      "tea7TempHigh",
+      "timerRing"
     ],
     "resources": {
       "media": [

@@ -30,6 +30,12 @@ function temperatureOptions(emptyLabel) {
     return options;
   }
 
+/* The ring timer is offered on round watches only. */
+function roundScreen() {
+  var info = Pebble.getActiveWatchInfo && Pebble.getActiveWatchInfo();
+  return !!info && (info.platform === 'chalk' || info.platform === 'gabbro');
+}
+
 var config = [
   { type: 'heading', defaultValue: 'Minute Thé' },
   {
@@ -57,7 +63,13 @@ var config = [
         description: t.fahrenheitHelp,
         defaultValue: localStorage.getItem('fahrenheit') === '1'
       }
-    ]
+    ].concat(roundScreen() ? [{
+        type: 'toggle',
+        messageKey: 'timerRing',
+        label: t.ring,
+        description: t.ringHelp,
+        defaultValue: localStorage.getItem('timerRing') !== '0'
+      }] : [])
   },
   {
     type: 'text',

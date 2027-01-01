@@ -78,7 +78,24 @@ static bool steam_enabled;
 
 #define STORE_SESSION (STORE_BASE + 102)
 #define STORE_FAHRENHEIT (STORE_BASE + 104)
+/* Round watches: the timer as a ring around the screen (1) or the bar (0). */
+#define STORE_RING (STORE_BASE + 105)
 static bool fahrenheit;
+/* Ring timer: on round screens only, chosen in the settings. */
+static bool ring_setting = true;
+/* The layout of the open timer: a setting changed meanwhile waits for the
+   next opening, so that the screen never mixes both layouts. */
+static bool ring_active;
+#ifdef PBL_ROUND
+#define RING_MODE() (ring_active)
+#else
+#define RING_MODE() (false)
+#endif
+/* The cup is drawn smaller around the ring timer (percent). */
+static int cup_scale = 100;
+/* Ring resolution: the ring is redrawn at most this many times. */
+#define RING_STEPS 120
+#define RING_WIDTH 14
 
 /* A finished brew older than this is not reopened at launch (seconds). */
 #define STALE_SESSION_S (30 * 60)
@@ -296,17 +313,18 @@ typedef struct ready_text {
   const char *lang;
   const char *now;
   const char *since; /* %d: minutes since the tea was ready */
+  const char *ago;   /* ring timer, under "Ready": %d minutes */
 } ready_text;
 
 static const ready_text *ready_get_text(void)
 {
   static const ready_text texts[] = {
-    {"en", "Ready", "Ready %d min ago"},
-    {"fr", "Prêt", "Prêt depuis %d min"},
-    {"de", "Fertig", "Fertig seit %d Min."},
-    {"es", "Listo", "Listo hace %d min"},
-    {"it", "Pronto", "Pronto da %d min"},
-    {"pt", "Pronto", "Pronto há %d min"}
+    {"en", "Ready", "Ready %d min ago", "%d min ago"},
+    {"fr", "Prêt", "Prêt depuis %d min", "depuis %d min"},
+    {"de", "Fertig", "Fertig seit %d Min.", "seit %d Min."},
+    {"es", "Listo", "Listo hace %d min", "hace %d min"},
+    {"it", "Pronto", "Pronto da %d min", "da %d min"},
+    {"pt", "Pronto", "Pronto há %d min", "há %d min"}
   };
 
   const char *locale = i18n_get_system_locale();
@@ -333,7 +351,17 @@ static void update_bottom_line(int over_s)
   }
   const ready_text *text = ready_get_text();
   char line[sizeof(ready_buf)];
-  if(over_s < 60) {
+  if(RING_MODE()) {
+    /* "Ready" is written in the middle; below it, how long it waits. */
+    if(over_s < 60) {
+      if(showing_ready) {
+        showing_ready = false;
+        update_temperature_text();
+      }
+      return;
+    }
+    snprintf(line, sizeof(line), text->ago, over_s / 60);
+  } else if(over_s < 60) {
     snprintf(line, sizeof(line), "%s", text->now);
   } else {
     snprintf(line, sizeof(line), text->since, over_s / 60);
@@ -377,6 +405,13 @@ static GColor tea_progress_color(void)
   return tea_accent();
 }
 
+/* Ring timer clock: the tea's color on black; on white, light tea colors
+   read badly, so it is written in black. */
+static GColor ring_clock_color(void)
+{
+  return light_theme ? theme_foreground() : tea_progress_color();
+}
+
 #ifdef PBL_ROUND
 static void clock_top_paint_callback(Layer *layer, GContext *ctx)
 {
@@ -392,7 +427,9 @@ static void update_tea_colors(void)
     layer_mark_dirty(clock_top_layer);
   }
 #endif
-  if(clock_layer) {
+  if(clock_layer && RING_MODE()) {
+    text_layer_set_text_color(clock_layer, ring_clock_color());
+  } else if(clock_layer) {
     text_layer_set_background_color(clock_layer, tea_accent());
     text_layer_set_text_color(clock_layer, tea_clock_foreground());
   }
@@ -483,6 +520,59 @@ static void menu_select_callback(MenuLayer *menu, MenuIndex *cell_index, void *d
   window_stack_push(timer_window, true);
 }
 
+#ifdef PBL_ROUND
+/* A point at a fraction of a turn, clockwise from the top. */
+static GPoint ring_point(GPoint center, int radius, int32_t angle)
+{
+  return GPoint(center.x + (sin_lookup(angle) * radius) / TRIG_MAX_RATIO,
+                center.y - (cos_lookup(angle) * radius) / TRIG_MAX_RATIO);
+}
+
+/* The ring timer: a gauge around the screen, clockwise from the top,
+   with a mark every 15 s, longer each minute, and a thick first alert. */
+static void ring_paint_callback(Layer *layer, GContext *ctx)
+{
+  GRect bounds = layer_get_bounds(layer);
+  GPoint center = grect_center_point(&bounds);
+  int outer = bounds.size.w / 2 - 1;
+  int inner = outer - RING_WIDTH;
+  int mark_low = entries[selected_entry].quarts_low;
+  int mark_high = entries[selected_entry].quarts_high;
+  int32_t filled = (TRIG_MAX_ANGLE * bar_width) / bar_total;
+
+  graphics_context_set_fill_color(ctx,
+    light_theme ? GColorLightGray : GColorDarkGray);
+  graphics_fill_radial(ctx, bounds, GOvalScaleModeFitCircle, RING_WIDTH,
+                       0, TRIG_MAX_ANGLE);
+  if(filled > 0) {
+    graphics_context_set_fill_color(ctx, tea_progress_color());
+    graphics_fill_radial(ctx, bounds, GOvalScaleModeFitCircle, RING_WIDTH,
+                         0, filled);
+  }
+
+  for(int i = 1; i < mark_high; ++i) {
+    int32_t angle = (TRIG_MAX_ANGLE * i) / mark_high;
+    bool passed = angle < filled;
+    /* Marks stay visible on the filled part, in the background color. */
+    graphics_context_set_stroke_color(ctx,
+      passed ? theme_background() : theme_foreground());
+    if(i == mark_low) {
+      graphics_context_set_stroke_width(ctx, 5);
+      graphics_draw_line(ctx, ring_point(center, inner - 1, angle),
+                         ring_point(center, outer + 1, angle));
+    } else if(i % 4 == 0) {
+      graphics_context_set_stroke_width(ctx, 3);
+      graphics_draw_line(ctx, ring_point(center, inner, angle),
+                         ring_point(center, outer, angle));
+    } else {
+      graphics_context_set_stroke_width(ctx, 2);
+      graphics_draw_line(ctx, ring_point(center, inner + 4, angle),
+                         ring_point(center, outer - 4, angle));
+    }
+  }
+}
+#endif
+
 static void progress_paint_callback(Layer *layer, GContext *ctx)
 {
   GRect bounds = layer_get_bounds(layer);
@@ -534,19 +624,36 @@ static void separator_paint_callback(Layer *layer, GContext *ctx)
   graphics_fill_rect(ctx, layer_get_bounds(layer), 0, GCornerNone);
 }
 
+/* A point of the cup drawing, at the current cup scale. */
+static GPoint cup_point(GPoint p)
+{
+  if(cup_scale == 100) {
+    return p;
+  }
+  return GPoint((p.x * cup_scale + (p.x < 0 ? -50 : 50)) / 100,
+                (p.y * cup_scale + 50) / 100);
+}
+
 static void cup_draw_outline(GContext *ctx, int cx,
                              const GPoint *points, size_t count)
 {
   for(size_t i = 1; i < count; ++i) {
-    graphics_draw_line(ctx,
-      GPoint(cx + points[i - 1].x, points[i - 1].y),
-      GPoint(cx + points[i].x, points[i].y));
+    GPoint a = cup_point(points[i - 1]);
+    GPoint b = cup_point(points[i]);
+    graphics_draw_line(ctx, GPoint(cx + a.x, a.y), GPoint(cx + b.x, b.y));
   }
 }
 
 static void cup_fill_shape(GContext *ctx, int cx,
                            GPoint *points, uint32_t count)
 {
+  GPoint scaled[16];
+  if(cup_scale != 100 && count <= ARRAY_LENGTH(scaled)) {
+    for(uint32_t i = 0; i < count; ++i) {
+      scaled[i] = cup_point(points[i]);
+    }
+    points = scaled;
+  }
   GPathInfo info = {
     .num_points = count,
     .points = points
@@ -603,6 +710,14 @@ static void steam_draw(GContext *ctx, int cx,
     return;
   }
 
+  GPoint scaled[8];
+  if(cup_scale != 100 && count <= ARRAY_LENGTH(scaled)) {
+    for(size_t i = 0; i < count; ++i) {
+      scaled[i] = cup_point(points[i]);
+    }
+    points = scaled;
+  }
+
   static const int8_t wave[] = {
      0,  1,  1,  1,  2,  2,  2,  2,
      2,  1,  1,  1,  0, -1, -1, -1,
@@ -650,6 +765,8 @@ static GColor cup_mix_color(GColor a, GColor b, int amount) {
 
 static void cup_paint_callback(Layer *layer, GContext *ctx) {
   int cx = layer_get_bounds(layer).size.w / 2;
+  /* Smaller cup inside the ring; the arrows share the shape helper. */
+  cup_scale = RING_MODE() ? 72 : 100;
 
   static const GPoint rim[] = {
     {-29,30}, {-26,28}, {-21,26}, {-11,25},
@@ -793,9 +910,9 @@ static void cup_paint_callback(Layer *layer, GContext *ctx) {
   for(size_t i = 1;
       i < sizeof(glass_reflection) / sizeof(glass_reflection[0]); ++i) {
     graphics_context_set_stroke_width(ctx, i <= 2 ? 2 : 1);
-    graphics_draw_line(ctx,
-      GPoint(cx + glass_reflection[i - 1].x, glass_reflection[i - 1].y),
-      GPoint(cx + glass_reflection[i].x, glass_reflection[i].y));
+    GPoint a = cup_point(glass_reflection[i - 1]);
+    GPoint b = cup_point(glass_reflection[i]);
+    graphics_draw_line(ctx, GPoint(cx + a.x, a.y), GPoint(cx + b.x, b.y));
   }
 
   graphics_context_set_stroke_color(ctx, theme_foreground());
@@ -813,6 +930,7 @@ static void cup_paint_callback(Layer *layer, GContext *ctx) {
   steam_draw(ctx, cx, steam_left, sizeof(steam_left) / sizeof(steam_left[0]), 0);
   steam_draw(ctx, cx, steam_middle, sizeof(steam_middle) / sizeof(steam_middle[0]), 4);
   steam_draw(ctx, cx, steam_right, sizeof(steam_right) / sizeof(steam_right[0]), 8);
+  cup_scale = 100;
 }
 
 static void play_alert_sound(bool final_alert) {
@@ -904,7 +1022,9 @@ static void tick_handler(struct tm *tick_time, TimeUnits units_changed)
   /* Time left, above the bar on the right: by half minutes, then in
      seconds during the last minute. */
   int remaining_s = total_s - elapsed_s;
-  if(remaining_s > 60) {
+  if(RING_MODE() && over_s >= 0) {
+    snprintf(text, sizeof(text), "%s", ready_get_text()->now);
+  } else if(remaining_s > 60) {
     /* Rounded up to the half minute, written like the total duration. */
     int rounded_s = ((remaining_s + 29) / 30) * 30;
     if(rounded_s % 60 == 0) {
@@ -1410,6 +1530,55 @@ static void timer_click_provider(void *context)
   window_single_click_subscribe(BUTTON_ID_DOWN, timer_down_handler);
 }
 
+#ifdef PBL_ROUND
+static TextLayer *ring_text_create(Layer *root, GRect frame, const char *font)
+{
+  TextLayer *layer = text_layer_create(frame);
+  text_layer_set_font(layer, fonts_get_system_font(font));
+  text_layer_set_text_alignment(layer, GTextAlignmentCenter);
+  text_layer_set_overflow_mode(layer, GTextOverflowModeTrailingEllipsis);
+  text_layer_set_background_color(layer, GColorClear);
+  text_layer_set_text_color(layer, theme_foreground());
+  layer_add_child(root, text_layer_get_layer(layer));
+  return layer;
+}
+
+/* Round screen, ring timer: the gauge goes around the screen; inside it,
+   from the top: the clock in the tea's color, the tea, a smaller cup, the
+   time left and the temperature. */
+static void timer_ring_layout(Layer *root, GRect bounds)
+{
+  int w = bounds.size.w;
+
+  bar_total = RING_STEPS;
+  progress_layer = layer_create(bounds);
+  layer_set_update_proc(progress_layer, ring_paint_callback);
+  layer_add_child(root, progress_layer);
+
+  clock_layer = ring_text_create(root, GRect(0, 22, w, 56),
+                                 FONT_KEY_ROBOTO_BOLD_SUBSET_49);
+  text_layer_set_text_color(clock_layer, ring_clock_color());
+
+  name_layer = ring_text_create(root, GRect(30, 76, w - 60, 30),
+                                FONT_KEY_GOTHIC_24_BOLD);
+
+  /* Narrow: the cup layer paints its background, which would cut the ring. */
+  cup_layer = layer_create(GRect(w / 2 - 45, 110, 90, 50));
+  layer_set_update_proc(cup_layer, cup_paint_callback);
+  layer_add_child(root, cup_layer);
+
+  duration_layer = ring_text_create(root, GRect(30, 150, w - 60, 48),
+                                    FONT_KEY_BITHAM_42_BOLD);
+
+  temperature_layer = ring_text_create(root, GRect(40, 197, w - 80, 30),
+                                       FONT_KEY_GOTHIC_24_BOLD);
+
+  toast_layer = layer_create(GRect(0, 162, w, 28));
+  layer_set_update_proc(toast_layer, toast_paint_callback);
+  layer_add_child(root, toast_layer);
+}
+#endif
+
 static void timer_window_load(Window *window) {
   window_set_background_color(window, theme_background());
   window_set_click_config_provider(window, timer_click_provider);
@@ -1417,6 +1586,14 @@ static void timer_window_load(Window *window) {
   GRect bounds = layer_get_bounds(root);
   int w = bounds.size.w;
   int h = bounds.size.h;
+
+#ifdef PBL_ROUND
+  ring_active = ring_setting;
+  if(RING_MODE()) {
+    timer_ring_layout(root, bounds);
+    return;
+  }
+#endif
 
   /* Bandeau de 56 px : moins du quart de l'écran Emery. */
 #ifdef PBL_ROUND
@@ -1581,7 +1758,9 @@ static void timer_window_unload(Window *window) {
   text_layer_destroy(name_layer);
   text_layer_destroy(clock_layer);
 #ifdef PBL_ROUND
-  layer_destroy(clock_top_layer);
+  if(clock_top_layer) {
+    layer_destroy(clock_top_layer);
+  }
   clock_top_layer = NULL;
 #endif
   text_layer_destroy(duration_layer);
@@ -1594,7 +1773,9 @@ static void timer_window_unload(Window *window) {
   toast_layer = NULL;
   layer_destroy(progress_layer);
   layer_destroy(cup_layer);
-  layer_destroy(separator_layer);
+  if(separator_layer) {
+    layer_destroy(separator_layer);
+  }
   separator_layer = NULL;
   clock_layer = NULL;
   name_layer = NULL;
@@ -1620,7 +1801,10 @@ static void apply_theme(void)
     text_layer_set_text_color(name_layer, theme_foreground());
     text_layer_set_text_color(duration_layer, theme_foreground());
     text_layer_set_text_color(temperature_layer, theme_foreground());
-    layer_mark_dirty(separator_layer);
+    if(separator_layer) {
+      layer_mark_dirty(separator_layer);
+    }
+    update_tea_colors();
     layer_mark_dirty(cup_layer);
     layer_mark_dirty(progress_layer);
   }
@@ -1669,6 +1853,12 @@ static void message_received(DictionaryIterator *iter, void *context)
       light_theme = theme->value->int32 != 0;
       persist_write_int(STORE_THEME, light_theme ? 1 : 0);
       apply_theme();
+    }
+    Tuple *ring = dict_find(iter, 14);
+    if(ring) {
+      /* Applied the next time the timer opens. */
+      ring_setting = ring->value->int32 != 0;
+      persist_write_int(STORE_RING, ring_setting ? 1 : 0);
     }
     Tuple *unit = dict_find(iter, 13);
     if(unit) {
@@ -1804,6 +1994,8 @@ static void init(void) {
     && persist_read_int(STORE_THEME) != 0;
   fahrenheit = persist_exists(STORE_FAHRENHEIT)
     && persist_read_int(STORE_FAHRENHEIT) != 0;
+  ring_setting = !persist_exists(STORE_RING)
+    || persist_read_int(STORE_RING) != 0;
   num_entries = 0;
   for(int i=0; i<MAX_ENTRIES; ++i) {
     strcpy(entries[i].name, "Default tea");
